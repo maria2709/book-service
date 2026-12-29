@@ -1,6 +1,15 @@
 spring:
   application:
     name: book-service
+  datasource:
+    # The password comes from the SPRING_DATASOURCE_PASSWORD environment variable
+    url: jdbc:postgresql://localhost:5432/bookshelf
+    username: bookshelf
+  jpa:
+    open-in-view: false
+    hibernate:
+      # Flyway owns the schema; Hibernate only checks that the entities match it
+      ddl-auto: validate
 
 management:
   endpoints:

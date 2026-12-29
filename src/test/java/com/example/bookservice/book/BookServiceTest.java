@@ -8,17 +8,20 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.sql.SQLException;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import org.hibernate.exception.ConstraintViolationException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DataIntegrityViolationException;
 
 @ExtendWith(MockitoExtension.class)
 class BookServiceTest {
@@ -41,14 +44,14 @@ class BookServiceTest {
 
     @Test
     void createSavesBookWithGeneratedIdAndTimestamps() {
-        when(repository.save(any())).then(returnsFirstArg());
+        when(repository.saveAndFlush(any())).then(returnsFirstArg());
 
         Book book = service.create(new BookRequest("Emma", "Jane Austen", "9780141439587", 1815));
 
         assertThat(book.id()).isNotNull();
         assertThat(book).usingRecursiveComparison().ignoringFields("id").isEqualTo(
                 new Book(null, "Emma", "Jane Austen", "9780141439587", 1815, NOW, NOW));
-        verify(repository).save(book);
+        verify(repository).saveAndFlush(book);
     }
 
     @Test
@@ -58,7 +61,36 @@ class BookServiceTest {
         assertThatThrownBy(() -> service.create(new BookRequest("Other", "Someone", "9780441013593", null)))
                 .isInstanceOf(DuplicateIsbnException.class)
                 .hasMessageContaining("9780441013593");
-        verify(repository, never()).save(any());
+        verify(repository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void createReportsDuplicateIsbnFoundOnlyByDatabase() {
+        when(repository.saveAndFlush(any())).thenThrow(constraintViolation("uk_books_isbn"));
+
+        assertThatThrownBy(() -> service.create(new BookRequest("Emma", "Jane Austen", "9780141439587", 1815)))
+                .isInstanceOf(DuplicateIsbnException.class);
+    }
+
+    @Test
+    void createDoesNotHideOtherDatabaseErrors() {
+        DataIntegrityViolationException error = constraintViolation("another_constraint");
+        when(repository.saveAndFlush(any())).thenThrow(error);
+
+        assertThatThrownBy(() -> service.create(new BookRequest("Emma", "Jane Austen", "9780141439587", 1815)))
+                .isSameAs(error);
+    }
+
+    @Test
+    void createDropsTimestampPrecisionThatDatabaseCannotStore() {
+        when(repository.saveAndFlush(any())).then(returnsFirstArg());
+        Clock nanoClock = Clock.fixed(Instant.parse("2026-06-01T10:00:00.123456789Z"), ZoneOffset.UTC);
+
+        Book book = new BookService(repository, nanoClock)
+                .create(new BookRequest("Emma", "Jane Austen", "9780141439587", 1815));
+
+        assertThat(book.createdAt()).isEqualTo(Instant.parse("2026-06-01T10:00:00.123456Z"));
+        assertThat(book.updatedAt()).isEqualTo(book.createdAt());
     }
 
     @Test
@@ -87,13 +119,13 @@ class BookServiceTest {
     @Test
     void replaceOverwritesFieldsAndKeepsIdAndCreatedAt() {
         when(repository.findById(ID)).thenReturn(Optional.of(EXISTING));
-        when(repository.save(any())).then(returnsFirstArg());
+        when(repository.saveAndFlush(any())).then(returnsFirstArg());
 
         Book replaced = service.replace(ID, new BookRequest("Emma", "Jane Austen", "9780141439587", null));
 
-        assertThat(replaced).isEqualTo(
+        assertThat(replaced).usingRecursiveComparison().isEqualTo(
                 new Book(ID, "Emma", "Jane Austen", "9780141439587", null, EARLIER, NOW));
-        verify(repository).save(replaced);
+        verify(repository).saveAndFlush(replaced);
     }
 
     @Test
@@ -102,7 +134,7 @@ class BookServiceTest {
 
         assertThatThrownBy(() -> service.replace(ID, new BookRequest("Emma", "Jane Austen", "9780141439587", null)))
                 .isInstanceOf(BookNotFoundException.class);
-        verify(repository, never()).save(any());
+        verify(repository, never()).saveAndFlush(any());
     }
 
     @Test
@@ -112,7 +144,7 @@ class BookServiceTest {
 
         assertThatThrownBy(() -> service.replace(ID, new BookRequest("Emma", "Jane Austen", "9780141439587", null)))
                 .isInstanceOf(DuplicateIsbnException.class);
-        verify(repository, never()).save(any());
+        verify(repository, never()).saveAndFlush(any());
     }
 
     @Test
@@ -137,5 +169,10 @@ class BookServiceTest {
         when(repository.count()).thenReturn(3L);
 
         assertThat(service.count()).isEqualTo(3);
+    }
+
+    private static DataIntegrityViolationException constraintViolation(String constraint) {
+        return new DataIntegrityViolationException("Constraint violated",
+                new ConstraintViolationException("Constraint violated", new SQLException(), constraint));
     }
 }
