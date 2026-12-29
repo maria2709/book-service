@@ -16,22 +16,38 @@ export JAVA_HOME=$(/usr/libexec/java_home -v 25)
 |---|---|
 | Unit and web tests (no Docker needed) | `./mvnw test` |
 | All tests, coverage check and build | `./mvnw verify` |
-| Run | `./mvnw spring-boot:run` |
 
 `verify` fails if line coverage is below 80%. The report is in `target/site/jacoco/index.html`.
 
-The app needs PostgreSQL. Choose a local password, start the database, then run the app in the same terminal:
+## Run with Docker
+
+This needs only Docker, not Java. Create your settings file, open `.env` and set `DB_PASSWORD`, then start the app and its database:
 
 ```sh
-export SPRING_DATASOURCE_PASSWORD=<choose-a-password>
-docker run -d --name bookshelf-db -p 127.0.0.1:5432:5432 \
-  -e POSTGRES_DB=bookshelf -e POSTGRES_USER=bookshelf \
-  -e POSTGRES_PASSWORD="$SPRING_DATASOURCE_PASSWORD" \
-  -v bookshelf-data:/var/lib/postgresql postgres:18.7-alpine
+cp .env.example .env
+docker compose up --build --detach --wait
+```
+
+| Task | Command |
+|---|---|
+| Show logs | `docker compose logs --follow app` |
+| Stop, keep the books | `docker compose down` |
+| Stop, **delete all books** | `docker compose down --volumes` |
+
+PostgreSQL uses `DB_PASSWORD` only when it creates the database, so changing it later in `.env` does not change the existing password.
+
+## Run without Docker
+
+Start PostgreSQL 18 on port 5432 with a `bookshelf` database owned by a `bookshelf` user, then:
+
+```sh
+export SPRING_DATASOURCE_PASSWORD='<your-password>'
 ./mvnw spring-boot:run
 ```
 
-Once running, check the health endpoint:
+## Check that it works
+
+Check the health endpoint:
 
 ```sh
 curl http://localhost:8080/actuator/health
