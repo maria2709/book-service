@@ -1,0 +1,7 @@
+# Send only what the build needs, so secrets such as .env never reach the image
+*
+!.mvn
+!mvnw
+!pom.xml
+!src
+src/test
